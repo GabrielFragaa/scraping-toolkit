@@ -1,0 +1,190 @@
+{
+  "id": "lQ0qpIt2hdkeIcQf",
+  "name": "Handle-Based Media Scraper",
+  "active": true,
+  "isArchived": false,
+  "triggerCount": 1,
+  "createdAt": "2026-04-06T21:15:46.696Z",
+  "updatedAt": "2026-06-02T18:05:42.802Z",
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "connections": {
+    "Handle Scraper Webhook": {
+      "main": [
+        [
+          {
+            "node": "Input Parser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Input Parser": {
+      "main": [
+        [
+          {
+            "node": "Scraping Actor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scraping Actor": {
+      "main": [
+        [
+          {
+            "node": "Engagement Filter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalizer": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Engagement Filter": {
+      "main": [
+        [
+          {
+            "node": "Normalizer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "{{HANDLE_SCRAPER_WEBHOOK_PATH}}",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "de552489-40a1-4677-82a1-7a1a2ba52c03",
+      "name": "Handle Scraper Webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse a comma-separated list of profile handles from the request body.\nconst handlesRaw = $input.first().json.body.handles || \"\";\n\nconst usernames = handlesRaw\n  .split(\",\")\n  .map(item => item.trim())\n  .filter(Boolean);\n\nreturn [\n  {\n    json: {\n      usernames\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        208,
+        0
+      ],
+      "id": "a4b7acd3-850c-4e34-adf5-9133251b60ec",
+      "name": "Input Parser"
+    },
+    {
+      "parameters": {
+        "operation": "Run actor and get dataset",
+        "actorId": {
+          "__rl": true,
+          "value": "{{MEDIA_SCRAPER_ACTOR_ID}}",
+          "mode": "list",
+          "cachedResultName": "Media Scraper Actor",
+          "cachedResultUrl": "https://example.com/actors/{{MEDIA_SCRAPER_ACTOR_ID}}/input"
+        },
+        "customBody": "={\n    \"includeDownloadedVideo\": false,\n    \"includeSharesCount\": true,\n    \"includeTranscript\": true,\n    \"onlyPostsNewerThan\": \"2 days\",\n    \"resultsLimit\": 10,\n    \"skipPinnedPosts\": false,\n    \"username\": [\n        \"{{ $json.usernames[0] }}\",\n        \"{{ $json.usernames[1] }}\"\n    ]\n}",
+        "memory": 512
+      },
+      "type": "@apify/n8n-nodes-apify.apify",
+      "typeVersion": 1,
+      "position": [
+        416,
+        0
+      ],
+      "id": "bedd3f66-198b-45f9-8523-f0d42bd0b45a",
+      "name": "Scraping Actor"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {\n  success: true,\n  total: $input.all().length,\n  reels: $input.all().map(item => item.json)\n} }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1040,
+        -144
+      ],
+      "id": "c64a4ab6-a01e-4ca9-98d0-b0fa3d225a02",
+      "name": "Webhook Response"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalize each raw media item into a stable, consumer-facing schema.\nreturn $input.all().map(item => {\n  const post = item.json;\n\n  const shortcode = post.shortCode ?? null;\n  const url = post.url ?? null;\n  const date = post.timestamp ?? null;\n  const profile = post.ownerUsername ?? null;\n  const caption = post.caption ?? \"\";\n  const transcript = post.transcript ?? \"\";\n  const views = post.videoViewCount ?? 0;\n  const likes = post.likesCount ?? 0;\n  const shares = post.sharesCount ?? 0;\n  const comments = post.commentsCount ?? 0;\n\n  return {\n    json: {\n      shortcode,\n      url,\n      date,\n      profile,\n      caption,\n      transcript,\n      views,\n      likes,\n      shares,\n      comments\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        832,
+        -144
+      ],
+      "id": "8e3d0947-c1a4-432d-94ca-d7a23c1723a8",
+      "name": "Normalizer"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "ab060530-dc1b-4d93-a5c4-f644318f6a2b",
+              "leftValue": "={{ $json.videoViewCount }}",
+              "rightValue": 50000,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        624,
+        0
+      ],
+      "id": "ebcab095-e3c7-46bc-be43-566537bf5c6a",
+      "name": "Engagement Filter"
+    }
+  ],
+  "tags": [],
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "parentFolderId": null
+}

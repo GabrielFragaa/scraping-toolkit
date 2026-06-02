@@ -1,0 +1,147 @@
+{
+  "id": "8hqtAOxJwAw6eNDs",
+  "name": "Term-Based Search Collector",
+  "active": true,
+  "isArchived": false,
+  "triggerCount": 1,
+  "createdAt": "2026-04-07T00:02:16.228Z",
+  "updatedAt": "2026-06-02T18:05:40.362Z",
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "connections": {
+    "Term Search Webhook": {
+      "main": [
+        [
+          {
+            "node": "Query Builder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query Builder": {
+      "main": [
+        [
+          {
+            "node": "LLM Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Actor": {
+      "main": [
+        [
+          {
+            "node": "Grouping Dedupe",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "{{TERM_SEARCH_WEBHOOK_PATH}}",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "23eb127c-8a82-4516-be47-59309748f252",
+      "name": "Term Search Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        1168,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Expand raw user terms into refined search queries.\n// Adds a relevance-context clause and noise-exclusion operators per term.\nconst item = $input.first();\n\nconst rawTerms = item.json.body[\"searchTerms\"] || \"\";\nconst limit = Number(item.json.body[\"limit\"] || 30);\nconst sort = item.json.body[\"sort\"] || \"Top\";\nconst language = item.json.body[\"language\"] || \"en\";\n\n// Relevance-context clause: synonyms that keep results on-topic.\nconst relevanceContext = '(\"term OR synonym1 OR synonym2\")';\n\n// Noise-exclusion operators: drop off-topic keywords.\nconst exclusions = '-noise1 -noise2 -noise3';\n\nconst searchTerms = rawTerms\n  .split(/,|;|\\n/)\n  .map(t => t.trim())\n  .filter(Boolean)\n  .map(t => `${t} ${relevanceContext} -is:reply -is:retweet -is:quote ${exclusions}`);\n\nreturn [\n  {\n    json: {\n      includeSearchTerms: true,\n      maxItems: limit,\n      onlyImage: false,\n      onlyQuote: false,\n      onlyTwitterBlue: false,\n      onlyVerifiedUsers: false,\n      onlyVideo: false,\n      searchTerms,\n      sort,\n      tweetLanguage: language\n    }\n  }\n];"
+      },
+      "id": "1d2d038e-d469-41f0-b1a9-c25464503f1f",
+      "name": "Query Builder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1392,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Group scraped posts per search term and cap the number kept per term.\nconst inputs = $input.all();\n\nconst grouped = {};\n\nfor (const item of inputs) {\n  const data = item.json;\n\n  const records = Array.isArray(data) ? data : [data];\n\n  for (const record of records) {\n    const searchTerm = record.searchTerm ?? \"\";\n    const term = searchTerm.trim() || \"No term\";\n\n    if (!grouped[term]) {\n      grouped[term] = { term, executedQuery: searchTerm || null, count: 0, posts: [] };\n    }\n\n    grouped[term].posts.push({\n      id: record.id ?? null,\n      url: record.url ?? record.twitterUrl ?? null,\n      author: record.author?.name ?? null,\n      text: record.fullText ?? record.text ?? null,\n      likes: record.likeCount ?? 0,\n      views: record.viewCount ?? 0\n    });\n  }\n}\n\nconst terms = Object.values(grouped).map(g => { g.posts = g.posts.slice(0, 10); g.count = g.posts.length; return g; });\n\nreturn [{ json: { success: true, totalTerms: terms.length, terms } }];"
+      },
+      "id": "8cf5888e-f8a2-42bc-838f-31ce5ebb02af",
+      "name": "Grouping Dedupe",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        -112
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "Run actor and get dataset",
+        "actorId": {
+          "__rl": true,
+          "value": "{{SEARCH_SCRAPER_ACTOR_ID}}",
+          "mode": "list",
+          "cachedResultName": "Search Scraper Actor",
+          "cachedResultUrl": "https://example.com/actors/{{SEARCH_SCRAPER_ACTOR_ID}}/input"
+        },
+        "customBody": "={{ JSON.stringify($json) }}",
+        "memory": 512
+      },
+      "type": "@apify/n8n-nodes-apify.apify",
+      "typeVersion": 1,
+      "position": [
+        1520,
+        -112
+      ],
+      "id": "b74da8bd-45a4-4eae-bf46-9288378b870e",
+      "name": "Search Actor"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://example.com/v1/responses",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer {{LLM_SEARCH_API_KEY}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { model: \"your-search-model\", input: [ { role: \"system\", content: \"You are a market-intelligence researcher. Given a search term, infer the user's intent, run a web/social search, and return only highly relevant public posts. Score each result for relevance from 0 to 1 and keep only items above the threshold.\" }, { role: \"user\", content: `Reinterpret the following term, run a search, and return a JSON array of results. Each result must include url, author, text, and a relevanceScore. Term: ${$json.searchTerms}` } ], tools: [ { type: \"web_search\" } ] } }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1584,
+        176
+      ],
+      "id": "6c8e2ee2-d05c-4602-8343-c3c21e3874c5",
+      "name": "LLM Search"
+    }
+  ],
+  "tags": [],
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "parentFolderId": null
+}
